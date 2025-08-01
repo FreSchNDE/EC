@@ -160,34 +160,94 @@ fprintf('salin_PSU Warnow(1):       %.3f PSU \n', valWarnow1);
 fprintf('salin_PSU Breitling(1):    %.3f PSU \n', valBreitling1);
 fprintf('salin_PSU Warnow(end-1):   %.3f PSU \n', valWarnowLast);
 
-%% Estimate estuarine circulation using the Knudsen theorem
+%% Estimate estuarine circulation using the Knudsen theorem (Unterwarnow only)
 
 % Freshwater input from the Warnow river at Mühlendamm
 Q_fw = 12.7; % [m^3/s]
 
-% Extract representative salinity values from both stations
-% data_warnow(1): Mühlendamm -> surface, low salinity
-% data_warnow(end-3): Point where Warnow meats the Baltic sea -> incoming water deep, salty
+stationsPerBox = 3;
+nBoxes = ceil(numel(data_warnow) / stationsPerBox);
 
-% Outgoing salinity (surface, first few sinking values)
-S_out = mean(data_warnow(1).table.salin_PSU(find(data_warnow(1).sinkingMask, 10, 'first')));
+box_DistRange = nan(nBoxes, 2);
+box_Dist = zeros(1, nBoxes);
+box_Q_in = nan(1, nBoxes);
+box_Q_out = nan(1, nBoxes);
+box_S_in = nan(1, nBoxes);
+box_S_out = nan(1, nBoxes);
 
-% Incoming salinity (bottom, last few sinking values)
-S_in = mean(data_warnow(end-3).table.salin_PSU(find(data_warnow(end-3).sinkingMask, 10, 'last')));
+for b = 1:nBoxes
+    idxStart = (b-1)*stationsPerBox + 1;
+    idxEnd   = min(b*stationsPerBox, numel(data_warnow));
+    currentStations = data_warnow(idxStart:idxEnd);
 
-% Estimate inflow using Knudsen theorem
-Q_in = Q_fw * S_out / (S_in - S_out); % [m^3/s]
+    % Distance range of this box
+    box_DistRange(b,:) = [min([currentStations.distanceToStart_m]), max([currentStations.distanceToStart_m])];
+    box_Dist(b) = mean([currentStations.distanceToStart_m]);
 
-% Total outflow
-Q_out = Q_fw + Q_in; % [m^3/s]
+    % Outgoing surface absolute salinity S_out
+    surfVals = arrayfun(@(struct) struct.absoluteSalinity(1:10), currentStations, UniformOutput=false);
+    box_S_out(b) = mean(vertcat(surfVals{:}));
 
-% Display results
-fprintf('--- Knudsen Theorem Estimate ---\n');
-fprintf('Freshwater inflow (Q_fw):     %.2f m^3/s\n', Q_fw);
-fprintf('Outgoing salinity (S_out):    %.2f PSU\n', S_out);
-fprintf('Incoming salinity (S_in):     %.2f PSU\n', S_in);
-fprintf('Estimated inflow (Q_in):      %.2f m^3/s\n', Q_in);
-fprintf('Total outflow (Q_out):        %.2f m^3/s\n', Q_out);
+    % Incoming bottom absolute salinity S_in
+    bottomVals = arrayfun(@(struct) struct.absoluteSalinity((end-9):end), currentStations, UniformOutput=false);
+    box_S_in(b) = mean(vertcat(bottomVals{:}));
+
+    % Estimate inflow and outflow using Knudsen theorem
+    box_Q_in(b)  = Q_fw * box_S_out(b) / (box_S_in(b) - box_S_out(b));
+    box_Q_out(b) = Q_fw * box_S_in(b)/(box_S_in(b) - box_S_out(b));
+end
+
+fig5 = findobj("Tag", "fig5");
+close(fig5)
+fig5 = figure(Tag="fig5", Name="Knudsen Box Model", Units="centimeters");
+layout5 = tiledlayout(fig5, 2, 1, Padding="tight", Units="centimeters", TileSpacing="none", PositionConstraint="outerposition", TileIndexing="rowmajor");
+layout5.OuterPosition = [0,0, 8.65, 7];
+
+
+% Upper axis, box salinity
+fig5_ax1 = nexttile(layout5, 1);
+hold(fig5_ax1, 'on');
+
+yLim = [0, max([box_S_in, box_S_out]).*1.2];
+ylim(fig5_ax1, yLim);
+barObjects = gobjects(nBoxes,1);
+for b = 1:nBoxes
+    barObjects(b) = fill(fig5_ax1, [box_DistRange(b,1); box_DistRange(b,2); box_DistRange(b,2); box_DistRange(b,1)], [yLim(1), yLim(1), yLim(2), yLim(2)], hex2rgb(FigureHelper.gray), EdgeColor="none");
+end
+
+fig5_ax1_line1 = plot(fig5_ax1, box_Dist, box_S_out, '^', 'DisplayName', 'S_{out} (surface)', Color=FigureHelper.blue, MarkerFaceColor=FigureHelper.blue);
+fig5_ax1_line2 = plot(fig5_ax1, box_Dist, box_S_in, 'v', 'DisplayName', 'S_{in} (bottom)', Color=FigureHelper.red, MarkerFaceColor=FigureHelper.red);
+ylabel(fig5_ax1, 'Absolute Salinity [g/kg]');
+legend([fig5_ax1_line1, fig5_ax1_line2]);
+xlim(fig5_ax1, "tight")
+
+
+% Lower axis, box flow
+fig5_ax2 = nexttile(layout5, 2);
+hold(fig5_ax2, 'on');
+
+
+yLim = [0, max([box_Q_in, box_Q_out]).*1.2];
+ylim(fig5_ax2, yLim);
+barObjects = gobjects(nBoxes,1);
+for b = 1:nBoxes
+    barObjects(b) = fill(fig5_ax2, [box_DistRange(b,1); box_DistRange(b,2); box_DistRange(b,2); box_DistRange(b,1)], [yLim(1), yLim(1), yLim(2), yLim(2)], hex2rgb(FigureHelper.gray), EdgeColor="none");
+end
+
+fig5_ax2_line1 = plot(fig5_ax2, box_Dist, box_Q_out, '->', 'DisplayName', 'Q_{out} (surface outflow)', Color=FigureHelper.blue, MarkerFaceColor=FigureHelper.blue);
+fig5_ax2_line2 = plot(fig5_ax2, box_Dist, box_Q_in, '-<', 'DisplayName', 'Q_{in} (bottom inflow)', Color=FigureHelper.red, MarkerFaceColor=FigureHelper.red);
+ylabel(fig5_ax2, 'Flow [m^3/s]');
+legend([fig5_ax2_line1, fig5_ax2_line2], Location="southeast");
+xlim(fig5_ax2, xlim(fig5_ax1))
+
+% Formatting
+axArray = [fig5_ax1, fig5_ax2];
+xlabel(fig5_ax2, 'Distance from Mühlendamm [m]');
+fig5_ax1.XAxis.TickLabels = [];
+fig5_ax1.YDir = 'reverse';
+grid(axArray, 'on');
+FigureHelper.axesFormat(axArray, addCommaButtons=false, setTickLength=true);
+fontsize(axArray, 8, "points");
 
 
 %% Create map figure
@@ -282,7 +342,7 @@ nVars = numel(variables);
 
 fig2 = findobj("Tag", "fig2");
 close(fig2)
-fig2 = figure(Tag="fig2", Name="Meas & Clac", Units="centimeters");
+fig2 = figure(Tag="fig2", Name="Meas & Calc", Units="centimeters");
 layout2 = tiledlayout(fig2, nVars, 2, Padding="tight", Units="centimeters", TileSpacing="tight", PositionConstraint="outerposition", TileIndexing="rowmajor");
 
 % Prepare grids for interpolation
@@ -439,8 +499,6 @@ grid(fig4_ax1, 'on');
 FigureHelper.axesFormat(fig4_ax1, addCommaButtons=false, setTickLength=true);
 fontsize(fig4_ax1, 8, "points")
 
-
-
 %% Export graphics
 
 dirOut = "./img";
@@ -450,6 +508,7 @@ dirOut = "./img";
 % exportgraphics(currentAx, fullfile(dirOut, currentAx.UserData.FileName + ".pdf"), ContentType="vector", BackgroundColor="none");
 % end
 
+% exportgraphics(layout5, fullfile(dirOut, "knudsen.pdf"), ContentType="vector", BackgroundColor="none");
 % exportgraphics(fig1_ax1, fullfile(dirOut, "map.pdf"), ContentType="vector", BackgroundColor="none");
 % exportgraphics(fig3_ax1, fullfile(dirOut, "ctdCast.pdf"), ContentType="vector", BackgroundColor="none");
 % exportgraphics(fig4_ax1, fullfile(dirOut, "TS.pdf"), ContentType="vector", BackgroundColor="none");
